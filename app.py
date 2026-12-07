@@ -136,7 +136,11 @@ for side, column in enumerate(columns):
     with column:
         st.markdown(f"**{SIDES[side]}**")
         current = state["positions"][point]
-        st.slider("コマ", 1, clip.frames, current + 1, key=widget,
+        # Seed the slider through Session State only. Passing a default value as well makes
+        # Streamlit warn once the step buttons or auto extraction have written to the same key.
+        if widget not in st.session_state:
+            st.session_state[widget] = current + 1
+        st.slider("コマ", 1, clip.frames, key=widget,
                   on_change=save_frame, args=(state, point, widget))
         back, forward, stamp = st.columns([2, 2, 3])
         back.button("‹ 1コマ", key=f"back-{side}", disabled=current == 0,
