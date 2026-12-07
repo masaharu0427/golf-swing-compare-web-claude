@@ -105,6 +105,16 @@ class SynchronizationTests(unittest.TestCase):
             self.assertEqual(len(points), 10)
             self.assertTrue(np.all(np.diff(points) > 0))
 
+    def test_pose_ignores_movement_before_address(self):
+        # Hands hang lower (1.2) while walking in, then settle at address (1.0) before the takeaway.
+        times = [0, 10, 20, 30, 40, 52, 64, 80, 96, 110, 130]
+        levels = [1.2, 0.9, 1.2, 1.0, 1.0, -0.6, 0.95, -0.7, -0.7, -0.7, -0.7]
+        indexes = np.arange(131)
+        wrists = np.column_stack((np.zeros(131), np.interp(indexes, times, levels), np.zeros(131)))
+        points = infer_from_trajectory(indexes, wrists, False, rate=25)
+        self.assertEqual((points[0], points[3], points[6]), (40, 52, 64))
+        self.assertTrue(np.all(np.diff(points) > 0))
+
 
 class ExportTests(unittest.TestCase):
     @classmethod
