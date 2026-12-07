@@ -268,20 +268,41 @@ for side in range(2):
     if not bounds[side][0] <= current <= bounds[side][1]:
         st.caption(f"{SIDES[side]}：このポジションは使用範囲の外にあります。")
 
-# Size and position of each person, in one line under the frame controls.
-zoom_cols = st.columns(6)
+def nudge(key, delta, low, high):
+    value = st.session_state[key] + delta
+    st.session_state[key] = round(min(high, max(low, value)), 2)
+
+
+def stepped_slider(column, label, key, low, high, step, unit=""):
+    """Same look as the frame control: ◀ slider ▶ with the current value in the label."""
+    value = st.session_state[key]
+    with column:
+        st.caption(f"{label}　{value:g}{unit}")
+        back, middle, forward = st.columns([1, 5, 1], vertical_alignment="center", gap="small")
+        back.button("◀", key=f"{key}-back", disabled=value <= low, width="stretch",
+                    on_click=nudge, args=(key, -step, low, high))
+        middle.slider(label, low, high, step=step, key=key, label_visibility="collapsed")
+        forward.button("▶", key=f"{key}-forward", disabled=value >= high, width="stretch",
+                       on_click=nudge, args=(key, step, low, high))
+    return st.session_state[key]
+
+
+# Size and position of each person: one line per video, under the frame controls.
 layouts = []
 for side in range(2):
     key = keys[side]
     zoom_key = seed(f"zoom-{key}", 1.0)
     # Keep values saved under the older 0.5-3.0 range inside the current range.
     st.session_state[zoom_key] = min(ZOOM_MAX, max(ZOOM_MIN, float(st.session_state[zoom_key])))
-    zoom = zoom_cols[side * 3].slider(f"{SHORT[side]}・拡大", ZOOM_MIN, ZOOM_MAX, step=0.01, key=zoom_key)
-    x = zoom_cols[side * 3 + 1].slider(f"{SHORT[side]}・左右", -100, 100, key=seed(f"x-{key}", 0),
-                                       help="拡大したときに、表示する位置を左右に動かします。")
-    y = zoom_cols[side * 3 + 2].slider(f"{SHORT[side]}・上下", -100, 100, key=seed(f"y-{key}", 0),
-                                       help="拡大したときに、表示する位置を上下に動かします。")
+    seed(f"x-{key}", 0)
+    seed(f"y-{key}", 0)
+    name, zoom_col, x_col, y_col = st.columns([1.3, 3, 3, 3], vertical_alignment="bottom")
+    name.markdown(f"**{SIDES[side]}**")
+    zoom = stepped_slider(zoom_col, "拡大", zoom_key, ZOOM_MIN, ZOOM_MAX, 0.01, "倍")
+    x = stepped_slider(x_col, "左右", f"x-{key}", -100, 100, 1)
+    y = stepped_slider(y_col, "上下", f"y-{key}", -100, 100, 1)
     layouts.append(Layout(zoom, x, y, dates[side], comments[side]))
+st.caption("左右・上下は、拡大して動画が枠より大きくなったときに表示する位置を動かします。")
 
 try:
     images = []
