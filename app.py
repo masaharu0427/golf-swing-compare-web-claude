@@ -91,6 +91,7 @@ clips = tuple(state["clip"] for state in states)
 
 with st.expander("トリミング・表示・撮影情報"):
     bounds, layouts = [], []
+    caption = st.toggle("動画の下に説明欄（レッスン前・後、撮影日、コメント）を入れる", value=False, key="caption")
     for side, column in enumerate(st.columns(2)):
         clip, state = clips[side], states[side]
         key = f"{side}-{state['id']}"
@@ -101,8 +102,8 @@ with st.expander("トリミング・表示・撮影情報"):
             zoom = st.slider("拡大縮小", 0.5, 3.0, 1.0, 0.05, key=f"zoom-{key}")
             x = st.slider("横方向の位置", -100, 100, 0, key=f"x-{key}")
             y = st.slider("縦方向の位置", -100, 100, 0, key=f"y-{key}")
-            date = st.date_input("撮影日", value=None, key=f"date-{key}")
-            comment = st.text_input("コメント", max_chars=72, key=f"comment-{key}")
+            date = st.date_input("撮影日", value=None, key=f"date-{key}", disabled=not caption)
+            comment = st.text_input("コメント", max_chars=72, key=f"comment-{key}", disabled=not caption)
             layouts.append(Layout(zoom, x, y, date.isoformat() if date else "", comment))
 
 st.subheader("ポジション調整")
@@ -151,7 +152,7 @@ try:
     for state in states:
         with Reader(state["clip"]) as reader:
             images.append(reader.frame(state["positions"][point]))
-    image = Composer(panel_size(clips, reduced=True), layouts).compare(images)
+    image = Composer(panel_size(clips, reduced=True), layouts, caption).compare(images)
     preview.image(image, channels="BGR", width="stretch")
 except (ValueError, cv2.error) as exc:
     preview.error(str(exc))
@@ -185,7 +186,7 @@ with st.expander("同期と出力の設定", expanded=True):
 
 positions = tuple(state["positions"] for state in states)
 pause = None if pause_position is None else (pause_position, hold)
-visual_key = (tuple(state["id"] for state in states), tuple(map(tuple, positions)), tuple(layouts), reduced)
+visual_key = (tuple(state["id"] for state in states), tuple(map(tuple, positions)), tuple(layouts), reduced, caption)
 video_key = (visual_key, tuple(bounds), mode, speed, pause, include_gif)
 export = st.session_state.get("export", {})
 if export.get("video_key") != video_key:
@@ -201,7 +202,7 @@ if video_col.button("比較動画を作成", type="primary", width="stretch"):
     try:
         with st.spinner("比較MP4を書き出しています…"), TemporaryDirectory(prefix="golf-export-") as directory:
             base = Path(directory)
-            composer = Composer(panel_size(clips, reduced), layouts)
+            composer = Composer(panel_size(clips, reduced), layouts, caption)
             timeline = build_timeline(positions, tuple(clip.fps for clip in clips), tuple(bounds), mode, speed, pause)
             mp4 = base / "comparison.mp4"
             render_mp4(mp4, clips, composer, timeline)
@@ -216,7 +217,7 @@ if video_col.button("比較動画を作成", type="primary", width="stretch"):
 if still_col.button("P1〜P10の静止画を作成", width="stretch"):
     try:
         with st.spinner("比較静止画を書き出しています…"):
-            composer = Composer(panel_size(clips, reduced), layouts)
+            composer = Composer(panel_size(clips, reduced), layouts, caption)
             export.update(visual_key=visual_key, stills=render_stills(clips, composer, positions))
     except (ValueError, OSError, cv2.error) as exc:
         st.error(str(exc))

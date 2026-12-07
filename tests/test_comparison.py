@@ -131,6 +131,16 @@ class ExportTests(unittest.TestCase):
         cls.size = panel_size(cls.clips, reduced=False)
         cls.composer = Composer(cls.size, (Layout(date="2026-12-06", comment="レッスン前"), Layout(zoom=1.2)))
 
+    def test_full_frame_without_caption(self):
+        composer = Composer(self.size, (Layout(), Layout()), caption=False)
+        timeline = build_timeline(POSITIONS, RATES, BOUNDS, "key", 1)
+        mp4 = self.directory / "no-caption.mp4"
+        render_mp4(mp4, self.clips, composer, timeline)
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                                "stream=width,height", "-of", "csv=p=0", str(mp4)],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(probe, f"{self.size[0] * 2},{self.size[1]}")
+
     def test_encoded_mp4_gif_and_png(self):
         for mode in MODES:
             with self.subTest(mode=mode):
