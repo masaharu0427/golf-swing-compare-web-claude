@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import streamlit as st
 
+from mobile_upload import MobileUpload, mobile_upload
 from pose import estimate_positions
 from timeline import build_timeline
 from video import (Clip, Composer, Layout, Reader, ingest, panel_size, render_gif, render_mp4,
@@ -32,13 +33,20 @@ SYNC_LABELS = {
 SIDES = ("レッスン前", "レッスン後")
 SHORT = ("前", "後")
 ZOOM_MIN, ZOOM_MAX = 0.5, 1.5
+UPLOAD_METHODS = ("通常（PCなど）", "Android向け（分割送信）", "縮小して送信")
+UPLOAD_HELP = (
+    "ブラウザ標準の方法で取り込みます。",
+    "動画を少しずつ分けて送ります。Androidで「通常」だと取り込めないときに使います。",
+    "端末の中で動画を縮小してから分けて送ります。大きな動画も短時間で送れます（初回は準備に時間がかかります）。",
+)
+SHRINK_MAX_SIDE = 1280
 PREVIEW_HEIGHTS = {"小": 300, "中": 420, "大": 600, "幅いっぱい": None}
 
 # Work is kept on the server per browser tab (the ?s= id in the URL), so an accidental
 # reload restores the videos, positions and settings instead of starting over.
 SESSION_ROOT = Path(gettempdir()) / "golf-swing-compare"
 SESSION_DAYS = 3
-SAVED_PREFIXES = ("trim-", "zoom-", "x-", "y-", "date-", "comment-", "caption", "preview-size", "point",
+SAVED_PREFIXES = ("upload-method", "trim-", "zoom-", "x-", "y-", "date-", "comment-", "caption", "preview-size", "point",
                   "rear", "hand", "mode", "speed", "reduced", "loop", "pause", "hold", "gif", "repeat")
 
 st.set_page_config(page_title="Golf Swing Compare", page_icon="⛳", layout="wide")
@@ -169,12 +177,12 @@ def saved_clip(side):
         return None
 
 
-def load_clip(side, upload):
+def load_clip(side, upload, removable=True):
     key = f"clip-{side}"
     folder = SESSION / key
     old = st.session_state.get(key)
     if upload is None:
-        if st.session_state.get(f"had-upload-{side}"):
+        if removable and st.session_state.get(f"had-upload-{side}"):
             # The person removed the file from the uploader: forget it here and on disk.
             st.session_state.pop(f"had-upload-{side}", None)
             st.session_state.pop(key, None)
@@ -214,6 +222,8 @@ def load_clip(side, upload):
 
 
 def forget_clip(side):
+    for method in range(1, len(UPLOAD_METHODS)):
+        st.session_state.pop(f"transfer-{side}-{method}", None)
     st.session_state.pop(f"clip-{side}", None)
     st.session_state.pop("export", None)
     shutil.rmtree(SESSION / f"clip-{side}", ignore_errors=True)
@@ -221,18 +231,50 @@ def forget_clip(side):
 
 restore_settings()
 
+@st.fragment
+def mobile_box(side, method):
+    """The phone upload box; while pieces arrive, only this box reruns."""
+    transfer = st.session_state.setdefault(f"transfer-{side}-{method}", {})
+    mobile_upload("video", transfer, f"mobile-{side}-{method}",
+                  max_side=SHRINK_MAX_SIDE if method == 2 else None,
+                  after_send="。このあと自動で読み込みます。", fragment=True)
+
+
+def phone_upload(side, method):
+    mobile_box(side, method)
+    transfer = st.session_state.get(f"transfer-{side}-{method}", {})
+    if transfer.get("complete") and not transfer.get("error"):
+        return MobileUpload(transfer)
+    return None
+
+
 with st.expander("動画の取り込み", expanded=True):
+    agent = st.context.headers.get("User-Agent", "") if hasattr(st, "context") else ""
+    default_method = UPLOAD_METHODS[1] if re.search("Android", agent, re.I) else UPLOAD_METHODS[0]
+    with st.container(key="redradio-upload"):
+        method_name = st.radio("動画の取り込み方法", UPLOAD_METHODS, horizontal=True,
+                               key=seed("upload-method", default_method))
+    method = UPLOAD_METHODS.index(method_name)
+    st.caption(UPLOAD_HELP[method])
     columns = st.columns(2)
     states = []
     for side, column in enumerate(columns):
         with column:
-            # No extension filter: on Android an extension-only filter often hides the gallery and
-            # Photos, and files from there may arrive without ".mp4". ingest() checks the content.
-            uploaded = st.file_uploader(f"{SIDES[side]}の動画", key=f"upload-{side}",
-                                        help="MP4・MOVなど、スマホで撮影した動画を選べます（30秒・200MBまで）。")
+            if method == 0:
+                # No extension filter: on Android an extension-only filter often hides the gallery and
+                # Photos, and files from there may arrive without ".mp4". ingest() checks the content.
+                uploaded = st.file_uploader(f"{SIDES[side]}の動画", key=f"upload-{side}",
+                                            help="MP4・MOVなど、スマホで撮影した動画を選べます（30秒・200MBまで）。"
+                                                 "選んでもファイル名が出ないときは「Android向け（分割送信）」を使ってください。")
+            else:
+                st.markdown(f"**{SIDES[side]}の動画**")
+                uploaded = phone_upload(side, method)
             try:
                 with st.spinner("動画を読み込み中…"):
-                    state = load_clip(side, uploaded)
+                    state = load_clip(side, uploaded, removable=method == 0)
+                if method and state is not None and uploaded is not None and state["id"] == uploaded.file_id:
+                    # The video is converted and saved; drop the received bytes to free memory.
+                    st.session_state[f"transfer-{side}-{method}"]["data"] = bytearray()
             except (ValueError, OSError, cv2.error) as exc:
                 st.error(str(exc))
                 state = None
