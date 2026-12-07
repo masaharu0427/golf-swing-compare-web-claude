@@ -31,6 +31,7 @@ SYNC_LABELS = {
 }
 SIDES = ("レッスン前", "レッスン後")
 SHORT = ("前", "後")
+ZOOM_MIN, ZOOM_MAX = 0.5, 1.5
 PREVIEW_HEIGHTS = {"小": 300, "中": 420, "大": 600, "幅いっぱい": None}
 
 # Work is kept on the server per browser tab (the ?s= id in the URL), so an accidental
@@ -272,8 +273,10 @@ zoom_cols = st.columns(6)
 layouts = []
 for side in range(2):
     key = keys[side]
-    zoom = zoom_cols[side * 3].slider(f"{SHORT[side]}・拡大", 0.5, 3.0, step=0.05,
-                                      key=seed(f"zoom-{key}", 1.0))
+    zoom_key = seed(f"zoom-{key}", 1.0)
+    # Keep values saved under the older 0.5-3.0 range inside the current range.
+    st.session_state[zoom_key] = min(ZOOM_MAX, max(ZOOM_MIN, float(st.session_state[zoom_key])))
+    zoom = zoom_cols[side * 3].slider(f"{SHORT[side]}・拡大", ZOOM_MIN, ZOOM_MAX, step=0.01, key=zoom_key)
     x = zoom_cols[side * 3 + 1].slider(f"{SHORT[side]}・左右", -100, 100, key=seed(f"x-{key}", 0),
                                        help="拡大したときに、表示する位置を左右に動かします。")
     y = zoom_cols[side * 3 + 2].slider(f"{SHORT[side]}・上下", -100, 100, key=seed(f"y-{key}", 0),
