@@ -65,9 +65,9 @@ def ingest(source: Path, path: Path) -> Clip:
         if not math.isfinite(duration) or duration <= 0 or fps <= 0:
             raise ValueError
     except (KeyError, IndexError, ValueError, ZeroDivisionError, subprocess.SubprocessError) as exc:
-        raise ValueError("MP4の映像情報を取得できませんでした。") from exc
+        raise ValueError("動画として読み込めませんでした。スマホやカメラで撮影した動画ファイルを選んでください。") from exc
     if duration > MAX_SECONDS or width * height > MAX_PIXELS or max(width, height) > 4096:
-        raise ValueError("1本あたり30秒以内、最大約830万画素のMP4を選んでください。")
+        raise ValueError("1本あたり30秒以内、最大約830万画素（4Kまで）の動画を選んでください。")
     fps = min(fps, Fraction(120))
     # Normalize timestamps and bake in camera rotation before exposing frame numbers.
     ffmpeg("-threads", 2, "-i", source, "-map", "0:v:0", "-an", "-t", MAX_SECONDS,
@@ -79,7 +79,7 @@ def ingest(source: Path, path: Path) -> Clip:
         clip = Clip(path, capture.get(cv2.CAP_PROP_FPS), int(capture.get(cv2.CAP_PROP_FRAME_COUNT)),
                     int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)))
         if not capture.isOpened() or clip.frames < 10 or clip.fps <= 0:
-            raise ValueError("映像を読み込めませんでした。10コマ以上のMP4を選んでください。")
+            raise ValueError("映像を読み込めませんでした。10コマ以上の動画を選んでください。")
         return clip
     finally:
         capture.release()

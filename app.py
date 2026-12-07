@@ -192,7 +192,8 @@ def load_clip(side, upload):
     st.session_state.pop("export", None)
     shutil.rmtree(folder, ignore_errors=True)
     with TemporaryDirectory(prefix="golf-input-") as directory:
-        source = Path(directory) / "upload.mp4"
+        suffix = Path(upload.name or "").suffix.lower()
+        source = Path(directory) / ("upload" + (suffix if re.fullmatch(r"\.[a-z0-9]{1,5}", suffix) else ".mp4"))
         source.write_bytes(upload.getbuffer())
         folder.mkdir(parents=True)
         try:
@@ -225,7 +226,10 @@ with st.expander("動画の取り込み", expanded=True):
     states = []
     for side, column in enumerate(columns):
         with column:
-            uploaded = st.file_uploader(f"{SIDES[side]}のMP4", type=["mp4"], key=f"upload-{side}")
+            # No extension filter: on Android an extension-only filter often hides the gallery and
+            # Photos, and files from there may arrive without ".mp4". ingest() checks the content.
+            uploaded = st.file_uploader(f"{SIDES[side]}の動画", key=f"upload-{side}",
+                                        help="MP4・MOVなど、スマホで撮影した動画を選べます（30秒・200MBまで）。")
             try:
                 with st.spinner("動画を読み込み中…"):
                     state = load_clip(side, uploaded)
@@ -243,7 +247,7 @@ with st.expander("動画の取り込み", expanded=True):
 
 if any(state is None for state in states):
     st.session_state.pop("export", None)
-    st.info("レッスン前と後のMP4を選んでください。各動画は30秒・100MBまでです。")
+    st.info("レッスン前と後の動画を選んでください。MP4・MOVなど、各動画は30秒・200MBまでです。")
     st.stop()
 
 clips = tuple(state["clip"] for state in states)
