@@ -248,8 +248,6 @@ if point is None:
 preview_height = PREVIEW_HEIGHTS[size_col.selectbox("プレビューの大きさ", list(PREVIEW_HEIGHTS),
                                                     key=seed("preview-size", "中"))]
 st.caption(f"P{point + 1}　{POINTS[point]}")
-# The preview sits directly above the frame and zoom controls, so everything fits on one screen.
-preview = st.empty()
 
 
 def slider_key(side, state, point):
@@ -266,24 +264,25 @@ def step_frame(state, point, widget, delta):
     save_frame(state, point, widget)
 
 
-# One line per video: name, back, frame slider, forward, time.
-for side in range(2):
+# Frame controls sit right above the preview, one compact panel per video side by side,
+# so the preview and the sliders are on screen together while adjusting.
+for side, column in enumerate(st.columns(2)):
     state, clip = states[side], clips[side]
     widget = slider_key(side, state, point)
     current = state["positions"][point]
     seed(widget, current + 1)
-    with st.container(key=f"sbar-frame-{side}"):
-        name, back, slider, forward, stamp = st.columns([1.3, 0.6, 7, 0.6, 1.3], vertical_alignment="center")
-    name.markdown(f"**{SIDES[side]}**")
-    back.button("◀", key=f"nav-back-{side}", help="1コマ戻る", disabled=current == 0, width="stretch",
-                on_click=step_frame, args=(state, point, widget, -1))
-    slider.slider("コマ", 1, clip.frames, key=widget, label_visibility="collapsed",
-                  on_change=save_frame, args=(state, point, widget))
-    forward.button("▶", key=f"nav-forward-{side}", help="1コマ進む", disabled=current == clip.frames - 1,
-                   width="stretch", on_click=step_frame, args=(state, point, widget, 1))
-    stamp.caption(f"{current + 1}コマ / {current / clip.fps:.3f}秒")
-    if not bounds[side][0] <= current <= bounds[side][1]:
-        st.caption(f"{SIDES[side]}：このポジションは使用範囲の外にあります。")
+    with column, st.container(key=f"sbar-frame-{side}"):
+        st.caption(f"**{SIDES[side]}**　{current + 1} / {clip.frames} コマ　{current / clip.fps:.3f}秒"
+                   + ("　⚠ 使用範囲の外" if not bounds[side][0] <= current <= bounds[side][1] else ""))
+        back, slider, forward = st.columns([1, 6, 1], vertical_alignment="center", gap="small")
+        back.button("◀", key=f"nav-back-{side}", help="1コマ戻る", disabled=current == 0, width="stretch",
+                    on_click=step_frame, args=(state, point, widget, -1))
+        slider.slider("コマ", 1, clip.frames, key=widget, label_visibility="collapsed",
+                      on_change=save_frame, args=(state, point, widget))
+        forward.button("▶", key=f"nav-forward-{side}", help="1コマ進む", disabled=current == clip.frames - 1,
+                       width="stretch", on_click=step_frame, args=(state, point, widget, 1))
+
+preview = st.empty()
 
 def nudge(key, delta, low, high):
     value = st.session_state[key] + delta
