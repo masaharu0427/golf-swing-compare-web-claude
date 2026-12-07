@@ -75,6 +75,15 @@ st.markdown(
     [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="column"]:first-child,
     [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="column"]:last-child {
         flex: 0 0 48px !important; width: 48px !important;}
+    /* Radio buttons for preview size and video choice: the selected one gets a red centre. */
+    [class*="st-key-redradio"] div[role="radiogroup"] label > div:first-child {
+        background: transparent !important; border: 2px solid #8a94a6 !important;}
+    [class*="st-key-redradio"] div[role="radiogroup"] label > div:first-child > div {background: transparent !important;}
+    [class*="st-key-redradio"] div[role="radiogroup"] label:has(input:checked) > div:first-child {
+        border-color: #E5484D !important;}
+    [class*="st-key-redradio"] div[role="radiogroup"] label:has(input:checked) > div:first-child > div {
+        background: #E5484D !important; width: 10px !important; height: 10px !important; border-radius: 50% !important;}
+    [class*="st-key-redradio"] div[role="radiogroup"] {gap: 0.4rem 1.2rem;}
     @media (max-width: 640px) {
         [class*="st-key-sbar-"] {padding: 4px 6px;}
         [class*="st-key-nav-"] button {min-height: 40px; height: 40px;}
@@ -254,14 +263,13 @@ with st.expander("トリミング・撮影情報"):
             comments.append(st.text_input("コメント", max_chars=72, key=f"comment-{key}", disabled=not caption))
 
 st.subheader("ポジション調整")
-select_col, size_col = st.columns([5, 1])
-with select_col:
-    point = st.segmented_control("ポジション", list(range(10)), key=seed("point", 0),
-                                 format_func=lambda index: f"P{index + 1}")
+with st.container(key="redradio-size"):
+    preview_height = PREVIEW_HEIGHTS[st.radio("プレビューの大きさ", list(PREVIEW_HEIGHTS), horizontal=True,
+                                              key=seed("preview-size", "中"))]
+point = st.segmented_control("ポジション", list(range(10)), key=seed("point", 0),
+                             format_func=lambda index: f"P{index + 1}")
 if point is None:
     point = 0
-preview_height = PREVIEW_HEIGHTS[size_col.selectbox("プレビューの大きさ", list(PREVIEW_HEIGHTS),
-                                                    key=seed("preview-size", "中"))]
 st.caption(f"P{point + 1}　{POINTS[point]}")
 
 
@@ -299,26 +307,35 @@ for side, column in enumerate(st.columns(2)):
 
 preview = st.empty()
 
+# Zoom and position values live in plain Session State keys (zoom-…, x-…, y-…); each slider
+# widget ("w-" + key) is a view of that value. Only one video's sliders are shown at a time,
+# and Streamlit forgets the state of widgets that are not drawn, so the value is kept outside.
 def nudge(key, delta, low, high):
-    value = st.session_state[key] + delta
-    st.session_state[key] = round(min(high, max(low, value)), 2)
+    value = round(min(high, max(low, st.session_state[key] + delta)), 2)
+    st.session_state[key] = value
+    st.session_state[f"w-{key}"] = value
+
+
+def keep_value(key):
+    st.session_state[key] = st.session_state[f"w-{key}"]
 
 
 def stepped_slider(column, label, key, low, high, step, unit=""):
     """Same look as the frame control: ◀ slider ▶ with the current value in the label."""
     value = st.session_state[key]
+    st.session_state[f"w-{key}"] = value
     with column, st.container(key=f"sbar-{key}"):
         st.caption(f"{label}　{value:g}{unit}")
         back, middle, forward = st.columns([1, 5, 1], vertical_alignment="center", gap="small")
         back.button("◀", key=f"nav-{key}-back", disabled=value <= low, width="stretch",
                     on_click=nudge, args=(key, -step, low, high))
-        middle.slider(label, low, high, step=step, key=key, label_visibility="collapsed")
+        middle.slider(label, low, high, step=step, key=f"w-{key}", label_visibility="collapsed",
+                      on_change=keep_value, args=(key,))
         forward.button("▶", key=f"nav-{key}-forward", disabled=value >= high, width="stretch",
                        on_click=nudge, args=(key, step, low, high))
-    return st.session_state[key]
 
 
-# Size and position of each person: one line per video, under the frame controls.
+# Size and position of each person. Choose which video to adjust; its three controls are shown.
 layouts = []
 for side in range(2):
     key = keys[side]
@@ -327,12 +344,19 @@ for side in range(2):
     st.session_state[zoom_key] = min(ZOOM_MAX, max(ZOOM_MIN, float(st.session_state[zoom_key])))
     seed(f"x-{key}", 0)
     seed(f"y-{key}", 0)
-    name, zoom_col, x_col, y_col = st.columns([1.3, 3, 3, 3], vertical_alignment="bottom")
-    name.markdown(f"**{SIDES[side]}**")
-    zoom = stepped_slider(zoom_col, "拡大", zoom_key, ZOOM_MIN, ZOOM_MAX, 0.01, "倍")
-    x = stepped_slider(x_col, "左右", f"x-{key}", -100, 100, 1)
-    y = stepped_slider(y_col, "上下", f"y-{key}", -100, 100, 1)
-    layouts.append(Layout(zoom, x, y, dates[side], comments[side]))
+
+with st.container(key="redradio-zoomside"):
+    zoom_side = SIDES.index(st.radio("拡大・位置を調整する動画", SIDES, horizontal=True,
+                                     key=seed("zoom-side", SIDES[0])))
+key = keys[zoom_side]
+zoom_col, x_col, y_col = st.columns(3)
+stepped_slider(zoom_col, "拡大", f"zoom-{key}", ZOOM_MIN, ZOOM_MAX, 0.01, "倍")
+stepped_slider(x_col, "左右", f"x-{key}", -100, 100, 1)
+stepped_slider(y_col, "上下", f"y-{key}", -100, 100, 1)
+for side in range(2):
+    key = keys[side]
+    layouts.append(Layout(st.session_state[f"zoom-{key}"], st.session_state[f"x-{key}"],
+                          st.session_state[f"y-{key}"], dates[side], comments[side]))
 st.caption("左右・上下は、拡大して動画が枠より大きくなったときに表示する位置を動かします。")
 
 try:
