@@ -107,11 +107,18 @@ with st.expander("トリミング・表示・撮影情報"):
             layouts.append(Layout(zoom, x, y, date.isoformat() if date else "", comment))
 
 st.subheader("ポジション調整")
-preview = st.empty()
-point = st.segmented_control("ポジション", list(range(10)), default=0, format_func=lambda index: f"P{index + 1}")
+PREVIEW_HEIGHTS = {"小": 300, "中": 420, "大": 600, "幅いっぱい": None}
+select_col, size_col = st.columns([5, 1])
+with select_col:
+    point = st.segmented_control("ポジション", list(range(10)), default=0,
+                                 format_func=lambda index: f"P{index + 1}")
 if point is None:
     point = 0
+preview_height = PREVIEW_HEIGHTS[size_col.selectbox("プレビューの大きさ", list(PREVIEW_HEIGHTS), index=1,
+                                                    key="preview-size")]
 st.caption(f"P{point + 1}　{POINTS[point]}")
+# The preview sits directly above the frame sliders, at a capped height, so both fit on one screen.
+preview = st.empty()
 columns = st.columns(2)
 
 
@@ -157,7 +164,11 @@ try:
         with Reader(state["clip"]) as reader:
             images.append(reader.frame(state["positions"][point]))
     image = Composer(panel_size(clips, reduced=True), layouts, caption).compare(images)
-    preview.image(image, channels="BGR", width="stretch")
+    if preview_height is None:
+        preview.image(image, channels="BGR", width="stretch")
+    else:
+        preview_width = round(image.shape[1] * preview_height / image.shape[0])
+        preview.image(image, channels="BGR", width=preview_width)
 except (ValueError, cv2.error) as exc:
     preview.error(str(exc))
 
