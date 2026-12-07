@@ -48,6 +48,22 @@ st.markdown(
     [data-testid="stImage"] {display: flex; justify-content: center;}
     [data-testid="stImage"] img {max-height: 62vh; object-fit: contain;}
     video[data-testid="stVideo"] {max-height: 70vh;}
+    /* Sliders: thick rounded track and a large round thumb. */
+    div[data-baseweb="slider"] > div:first-child > div:first-child {height: 12px !important; border-radius: 6px !important;}
+    div[data-baseweb="slider"] div[role="slider"] {
+        width: 24px !important; height: 24px !important; border-radius: 50% !important;
+        background: #4FD9C2 !important; border: none !important; box-shadow: 0 1px 4px rgba(0,0,0,.45) !important;}
+    /* Frame / zoom controls: a rounded panel with square ◀ ▶ buttons and no numbers on the track. */
+    [class*="st-key-sbar-"] {
+        background: #161b22; border: 1px solid #2a3340; border-radius: 12px; padding: 6px 8px; gap: 0.2rem;}
+    [class*="st-key-sbar-"] [data-testid="stSliderThumbValue"],
+    [class*="st-key-sbar-"] [data-testid="stSliderTickBar"] {display: none !important;}
+    [class*="st-key-sbar-"] [data-testid="stCaptionContainer"] {margin-bottom: -0.4rem;}
+    [class*="st-key-nav-"] button {
+        min-height: 44px; height: 44px; padding: 0; border-radius: 10px;
+        background: #23383b; border: 1px solid #335356; color: #F0F4F8; font-size: 1.15rem;}
+    [class*="st-key-nav-"] button:hover {background: #2c4a4d; border-color: #4FD9C2; color: #FFFFFF;}
+    [class*="st-key-nav-"] button:disabled {opacity: .35;}
     </style>""",
     unsafe_allow_html=True,
 )
@@ -256,13 +272,14 @@ for side in range(2):
     widget = slider_key(side, state, point)
     current = state["positions"][point]
     seed(widget, current + 1)
-    name, back, slider, forward, stamp = st.columns([1.3, 0.6, 7, 0.6, 1.3], vertical_alignment="center")
+    with st.container(key=f"sbar-frame-{side}"):
+        name, back, slider, forward, stamp = st.columns([1.3, 0.6, 7, 0.6, 1.3], vertical_alignment="center")
     name.markdown(f"**{SIDES[side]}**")
-    back.button("◀", key=f"back-{side}", help="1コマ戻る", disabled=current == 0, width="stretch",
+    back.button("◀", key=f"nav-back-{side}", help="1コマ戻る", disabled=current == 0, width="stretch",
                 on_click=step_frame, args=(state, point, widget, -1))
     slider.slider("コマ", 1, clip.frames, key=widget, label_visibility="collapsed",
                   on_change=save_frame, args=(state, point, widget))
-    forward.button("▶", key=f"forward-{side}", help="1コマ進む", disabled=current == clip.frames - 1,
+    forward.button("▶", key=f"nav-forward-{side}", help="1コマ進む", disabled=current == clip.frames - 1,
                    width="stretch", on_click=step_frame, args=(state, point, widget, 1))
     stamp.caption(f"{current + 1}コマ / {current / clip.fps:.3f}秒")
     if not bounds[side][0] <= current <= bounds[side][1]:
@@ -276,13 +293,13 @@ def nudge(key, delta, low, high):
 def stepped_slider(column, label, key, low, high, step, unit=""):
     """Same look as the frame control: ◀ slider ▶ with the current value in the label."""
     value = st.session_state[key]
-    with column:
+    with column, st.container(key=f"sbar-{key}"):
         st.caption(f"{label}　{value:g}{unit}")
         back, middle, forward = st.columns([1, 5, 1], vertical_alignment="center", gap="small")
-        back.button("◀", key=f"{key}-back", disabled=value <= low, width="stretch",
+        back.button("◀", key=f"nav-{key}-back", disabled=value <= low, width="stretch",
                     on_click=nudge, args=(key, -step, low, high))
         middle.slider(label, low, high, step=step, key=key, label_visibility="collapsed")
-        forward.button("▶", key=f"{key}-forward", disabled=value >= high, width="stretch",
+        forward.button("▶", key=f"nav-{key}-forward", disabled=value >= high, width="stretch",
                        on_click=nudge, args=(key, step, low, high))
     return st.session_state[key]
 
