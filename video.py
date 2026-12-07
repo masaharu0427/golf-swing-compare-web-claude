@@ -183,10 +183,12 @@ def title_strip(size, labels, layouts):
 
 
 class Composer:
-    def __init__(self, size, layouts):
+    def __init__(self, size, layouts, caption=True):
         self.size = size
         self.layouts = layouts
-        self.strip = title_strip(size, ("レッスン前", "レッスン後"), layouts)
+        # caption=False omits the bottom strip so the two videos fill the whole frame.
+        self.strip = (title_strip(size, ("レッスン前", "レッスン後"), layouts) if caption
+                      else np.zeros((0, size[0] * 2, 3), dtype=np.uint8))
 
     def compare(self, frames):
         panels = [fit(frame, self.size, layout) for frame, layout in zip(frames, self.layouts)]
