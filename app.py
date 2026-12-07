@@ -64,6 +64,21 @@ st.markdown(
         background: #23383b; border: 1px solid #335356; color: #F0F4F8; font-size: 1.15rem;}
     [class*="st-key-nav-"] button:hover {background: #2c4a4d; border-color: #4FD9C2; color: #FFFFFF;}
     [class*="st-key-nav-"] button:disabled {opacity: .35;}
+    /* Keep "◀ slider ▶" on one line even on phones, where Streamlit would stack the columns. */
+    [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important; flex-direction: row !important; align-items: center !important; gap: 0.5rem !important;}
+    [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+    [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+        flex: 1 1 0% !important; width: auto !important; min-width: 0 !important;}
+    [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child,
+    [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child,
+    [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="column"]:first-child,
+    [class*="st-key-sbar-"] [data-testid="stHorizontalBlock"] > [data-testid="column"]:last-child {
+        flex: 0 0 48px !important; width: 48px !important;}
+    @media (max-width: 640px) {
+        [class*="st-key-sbar-"] {padding: 4px 6px;}
+        [class*="st-key-nav-"] button {min-height: 40px; height: 40px;}
+    }
     </style>""",
     unsafe_allow_html=True,
 )
