@@ -12,7 +12,7 @@ from PIL import Image
 
 from pose import estimate_positions, infer_from_trajectory
 from timeline import FPS, MODES, build_timeline
-from video import Composer, Layout, Reader, ingest, panel_size, render_gif, render_mp4, render_stills
+from video import Composer, Layout, Reader, ingest, panel_size, render_gif, render_mp4, render_stills, repeat_mp4
 
 
 POSITIONS = ([2, 6, 10, 17, 21, 23, 26, 33, 41, 56],
@@ -140,6 +140,17 @@ class ExportTests(unittest.TestCase):
                                 "stream=width,height", "-of", "csv=p=0", str(mp4)],
                                capture_output=True, text=True, check=True).stdout.strip()
         self.assertEqual(probe, f"{self.size[0] * 2},{self.size[1]}")
+
+    def test_repeat_mp4(self):
+        timeline = build_timeline(POSITIONS, RATES, BOUNDS, "key", 1)
+        single, repeated = self.directory / "single.mp4", self.directory / "repeated.mp4"
+        render_mp4(single, self.clips, self.composer, timeline)
+        repeat_mp4(single, repeated, 3)
+        count = lambda path: int(subprocess.run(
+            ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries",
+             "stream=nb_read_frames", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, check=True).stdout.strip())
+        self.assertEqual(count(repeated), count(single) * 3)
 
     def test_encoded_mp4_gif_and_png(self):
         for mode in MODES:

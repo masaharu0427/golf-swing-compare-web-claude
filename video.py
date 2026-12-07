@@ -232,6 +232,14 @@ def render_mp4(path: Path, clips, composer: Composer, timeline: Timeline):
         raise ValueError("MP4の容量上限に達しました。縮小解像度でお試しください。")
 
 
+def repeat_mp4(source: Path, path: Path, times: int):
+    """Play the same comparison ``times`` times in a row inside one MP4 (no re-encoding)."""
+    ffmpeg("-stream_loop", max(0, times - 1), "-i", source, "-c", "copy", "-movflags", "+faststart",
+           "-fs", MAX_BUFFER_BYTES, path)
+    if path.stat().st_size >= MAX_BUFFER_BYTES:
+        raise ValueError("MP4の容量上限に達しました。繰り返し回数を減らすか、縮小解像度でお試しください。")
+
+
 def render_gif(mp4: Path, gif: Path):
     palette = gif.with_name("palette.png")
     filters = "fps=15"

@@ -1,6 +1,12 @@
+from datetime import date
 from io import BytesIO
+import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
+import re
+import shutil
+from tempfile import TemporaryDirectory, gettempdir
+from time import time
+from uuid import uuid4
 from zipfile import ZipFile
 
 import cv2
@@ -9,7 +15,8 @@ import streamlit as st
 
 from pose import estimate_positions
 from timeline import build_timeline
-from video import Composer, Layout, Reader, ingest, panel_size, render_gif, render_mp4, render_stills
+from video import (Clip, Composer, Layout, Reader, ingest, panel_size, render_gif, render_mp4,
+                   render_stills, repeat_mp4)
 
 POINTS = (
     "アドレス", "テークバック（シャフト水平）", "バックスイング（リード腕水平）",
@@ -23,6 +30,16 @@ SYNC_LABELS = {
     "all": "P1〜P10",
 }
 SIDES = ("レッスン前", "レッスン後")
+SHORT = ("前", "後")
+ZOOM_MIN, ZOOM_MAX = 0.5, 1.5
+PREVIEW_HEIGHTS = {"小": 300, "中": 420, "大": 600, "幅いっぱい": None}
+
+# Work is kept on the server per browser tab (the ?s= id in the URL), so an accidental
+# reload restores the videos, positions and settings instead of starting over.
+SESSION_ROOT = Path(gettempdir()) / "golf-swing-compare"
+SESSION_DAYS = 3
+SAVED_PREFIXES = ("trim-", "zoom-", "x-", "y-", "date-", "comment-", "caption", "preview-size", "point",
+                  "rear", "hand", "mode", "speed", "reduced", "loop", "pause", "hold", "gif", "repeat")
 
 st.set_page_config(page_title="Golf Swing Compare", page_icon="⛳", layout="wide")
 st.markdown(
@@ -38,33 +55,130 @@ st.title("Golf Swing Compare")
 st.caption("レッスン前後のスイングを、同じポジションで比較。")
 
 
+def session_dir() -> Path:
+    sid = st.query_params.get("s", "")
+    if not re.fullmatch(r"[0-9a-f]{16}", sid):
+        sid = uuid4().hex[:16]
+        st.query_params["s"] = sid
+        if SESSION_ROOT.exists():  # tidy up work older than a few days
+            for old in SESSION_ROOT.iterdir():
+                if old.is_dir() and time() - old.stat().st_mtime > SESSION_DAYS * 86400:
+                    shutil.rmtree(old, ignore_errors=True)
+    path = SESSION_ROOT / sid
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+SESSION = session_dir()
+
+
+def seed(key, value):
+    """Give a widget its first value through Session State, so restored values never clash with defaults."""
+    if key not in st.session_state:
+        st.session_state[key] = value
+    return key
+
+
+def restore_settings():
+    if st.session_state.get("_restored"):
+        return
+    st.session_state["_restored"] = True
+    try:
+        saved = json.loads((SESSION / "settings.json").read_text())
+    except (OSError, ValueError):
+        return
+    for key, value in saved.items():
+        if not key.startswith(SAVED_PREFIXES):
+            continue
+        if key.startswith("date-") and value:
+            value = date.fromisoformat(value)
+        elif key.startswith("trim-"):
+            value = tuple(value)
+        st.session_state[key] = value
+
+
+def save_session(states):
+    settings = {}
+    for key, value in st.session_state.items():
+        if isinstance(key, str) and key.startswith(SAVED_PREFIXES):
+            settings[key] = value.isoformat() if isinstance(value, date) else value
+    try:
+        (SESSION / "settings.json").write_text(json.dumps(settings, ensure_ascii=False, default=list))
+        for side, state in enumerate(states):
+            meta = SESSION / f"clip-{side}" / "meta.json"
+            if meta.parent.exists():
+                data = json.loads(meta.read_text())
+                data["positions"] = [int(value) for value in state["positions"]]
+                meta.write_text(json.dumps(data, ensure_ascii=False))
+        SESSION.touch()
+    except (OSError, ValueError, TypeError):
+        pass  # saving is a convenience; the app keeps working without it
+
+
+def saved_clip(side):
+    meta = SESSION / f"clip-{side}" / "meta.json"
+    try:
+        data = json.loads(meta.read_text())
+        path = meta.parent / "normalized.mp4"
+        if not path.exists():
+            return None
+        clip = Clip(path, data["fps"], data["frames"], data["width"], data["height"])
+        return {"id": data["id"], "name": data.get("name", ""), "clip": clip,
+                "positions": data["positions"], "restored": True}
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def load_clip(side, upload):
     key = f"clip-{side}"
+    folder = SESSION / key
     old = st.session_state.get(key)
     if upload is None:
-        st.session_state.pop(key, None)
-        return None
+        if st.session_state.get(f"had-upload-{side}"):
+            # The person removed the file from the uploader: forget it here and on disk.
+            st.session_state.pop(f"had-upload-{side}", None)
+            st.session_state.pop(key, None)
+            shutil.rmtree(folder, ignore_errors=True)
+            return None
+        if old is None:
+            old = saved_clip(side)
+            if old is not None:
+                st.session_state[key] = old
+        return old
+    st.session_state[f"had-upload-{side}"] = True
     if old is not None and old["id"] == upload.file_id:
         return old
     st.session_state.pop(key, None)
     st.session_state.pop("export", None)
-    directory = TemporaryDirectory(prefix="golf-input-")
-    base = Path(directory.name)
-    source = base / "upload.mp4"
-    try:
+    shutil.rmtree(folder, ignore_errors=True)
+    with TemporaryDirectory(prefix="golf-input-") as directory:
+        source = Path(directory) / "upload.mp4"
         source.write_bytes(upload.getbuffer())
-        clip = ingest(source, base / "normalized.mp4")
-        source.unlink()
-    except BaseException:
-        directory.cleanup()
-        raise
+        folder.mkdir(parents=True)
+        try:
+            clip = ingest(source, folder / "normalized.mp4")
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
     state = {
-        "id": upload.file_id, "directory": directory, "clip": clip,
+        "id": upload.file_id, "name": upload.name, "clip": clip,
         "positions": np.rint(np.linspace(0, clip.frames - 1, 10)).astype(int).tolist(),
     }
+    (folder / "meta.json").write_text(json.dumps({
+        "id": state["id"], "name": state["name"], "fps": clip.fps, "frames": clip.frames,
+        "width": clip.width, "height": clip.height, "positions": state["positions"],
+    }, ensure_ascii=False))
     st.session_state[key] = state
     return state
 
+
+def forget_clip(side):
+    st.session_state.pop(f"clip-{side}", None)
+    st.session_state.pop("export", None)
+    shutil.rmtree(SESSION / f"clip-{side}", ignore_errors=True)
+
+
+restore_settings()
 
 with st.expander("動画の取り込み", expanded=True):
     columns = st.columns(2)
@@ -74,13 +188,18 @@ with st.expander("動画の取り込み", expanded=True):
             uploaded = st.file_uploader(f"{SIDES[side]}のMP4", type=["mp4"], key=f"upload-{side}")
             try:
                 with st.spinner("動画を読み込み中…"):
-                    states.append(load_clip(side, uploaded))
+                    state = load_clip(side, uploaded)
             except (ValueError, OSError, cv2.error) as exc:
                 st.error(str(exc))
-                states.append(None)
+                state = None
+            if state is not None and uploaded is None:
+                info, remove = st.columns([4, 1], vertical_alignment="center")
+                info.caption(f"前回の動画を復元しました：{state['name'] or SIDES[side]}")
+                remove.button("外す", key=f"forget-{side}", on_click=forget_clip, args=(side,))
+            states.append(state)
     angle_col, hand_col = st.columns(2)
-    rear = angle_col.radio("撮影方向", ["正面", "後方"], horizontal=True) == "後方"
-    left_handed = hand_col.radio("打ち方", ["右打ち", "左打ち"], horizontal=True) == "左打ち"
+    rear = angle_col.radio("撮影方向", ["正面", "後方"], horizontal=True, key="rear") == "後方"
+    left_handed = hand_col.radio("打ち方", ["右打ち", "左打ち"], horizontal=True, key="hand") == "左打ち"
 
 if any(state is None for state in states):
     st.session_state.pop("export", None)
@@ -88,38 +207,33 @@ if any(state is None for state in states):
     st.stop()
 
 clips = tuple(state["clip"] for state in states)
+keys = [f"{side}-{state['id']}" for side, state in enumerate(states)]
 
-with st.expander("トリミング・表示・撮影情報"):
-    bounds, layouts = [], []
-    caption = st.toggle("動画の下に説明欄（レッスン前・後、撮影日、コメント）を入れる", value=False, key="caption")
+with st.expander("トリミング・撮影情報"):
+    bounds, dates, comments = [], [], []
+    caption = st.toggle("動画の下に説明欄（レッスン前・後、撮影日、コメント）を入れる", key="caption")
     for side, column in enumerate(st.columns(2)):
-        clip, state = clips[side], states[side]
-        key = f"{side}-{state['id']}"
+        clip, key = clips[side], keys[side]
         with column:
             st.markdown(f"**{SIDES[side]}**")
-            first, last = st.slider("使用範囲（コマ）", 1, clip.frames, (1, clip.frames), key=f"trim-{key}")
+            first, last = st.slider("使用範囲（コマ）", 1, clip.frames, key=seed(f"trim-{key}", (1, clip.frames)))
             bounds.append((first - 1, last - 1))
-            zoom = st.slider("拡大縮小", 0.5, 3.0, 1.0, 0.05, key=f"zoom-{key}")
-            x = st.slider("横方向の位置", -100, 100, 0, key=f"x-{key}")
-            y = st.slider("縦方向の位置", -100, 100, 0, key=f"y-{key}")
-            date = st.date_input("撮影日", value=None, key=f"date-{key}", disabled=not caption)
-            comment = st.text_input("コメント", max_chars=72, key=f"comment-{key}", disabled=not caption)
-            layouts.append(Layout(zoom, x, y, date.isoformat() if date else "", comment))
+            picked = st.date_input("撮影日", value=None, key=f"date-{key}", disabled=not caption)
+            dates.append(picked.isoformat() if picked else "")
+            comments.append(st.text_input("コメント", max_chars=72, key=f"comment-{key}", disabled=not caption))
 
 st.subheader("ポジション調整")
-PREVIEW_HEIGHTS = {"小": 300, "中": 420, "大": 600, "幅いっぱい": None}
 select_col, size_col = st.columns([5, 1])
 with select_col:
-    point = st.segmented_control("ポジション", list(range(10)), default=0,
+    point = st.segmented_control("ポジション", list(range(10)), key=seed("point", 0),
                                  format_func=lambda index: f"P{index + 1}")
 if point is None:
     point = 0
-preview_height = PREVIEW_HEIGHTS[size_col.selectbox("プレビューの大きさ", list(PREVIEW_HEIGHTS), index=1,
-                                                    key="preview-size")]
+preview_height = PREVIEW_HEIGHTS[size_col.selectbox("プレビューの大きさ", list(PREVIEW_HEIGHTS),
+                                                    key=seed("preview-size", "中"))]
 st.caption(f"P{point + 1}　{POINTS[point]}")
-# The preview sits directly above the frame sliders, at a capped height, so both fit on one screen.
+# The preview sits directly above the frame and zoom controls, so everything fits on one screen.
 preview = st.empty()
-columns = st.columns(2)
 
 
 def slider_key(side, state, point):
@@ -136,27 +250,38 @@ def step_frame(state, point, widget, delta):
     save_frame(state, point, widget)
 
 
-for side, column in enumerate(columns):
-    state = states[side]
-    clip = clips[side]
+# One line per video: name, back, frame slider, forward, time.
+for side in range(2):
+    state, clip = states[side], clips[side]
     widget = slider_key(side, state, point)
-    with column:
-        st.markdown(f"**{SIDES[side]}**")
-        current = state["positions"][point]
-        # Seed the slider through Session State only. Passing a default value as well makes
-        # Streamlit warn once the step buttons or auto extraction have written to the same key.
-        if widget not in st.session_state:
-            st.session_state[widget] = current + 1
-        st.slider("コマ", 1, clip.frames, key=widget,
+    current = state["positions"][point]
+    seed(widget, current + 1)
+    name, back, slider, forward, stamp = st.columns([1.3, 0.6, 7, 0.6, 1.3], vertical_alignment="center")
+    name.markdown(f"**{SIDES[side]}**")
+    back.button("◀", key=f"back-{side}", help="1コマ戻る", disabled=current == 0, width="stretch",
+                on_click=step_frame, args=(state, point, widget, -1))
+    slider.slider("コマ", 1, clip.frames, key=widget, label_visibility="collapsed",
                   on_change=save_frame, args=(state, point, widget))
-        back, forward, stamp = st.columns([2, 2, 3])
-        back.button("‹ 1コマ", key=f"back-{side}", disabled=current == 0,
-                    on_click=step_frame, args=(state, point, widget, -1))
-        forward.button("1コマ ›", key=f"forward-{side}", disabled=current == clip.frames - 1,
-                       on_click=step_frame, args=(state, point, widget, 1))
-        stamp.caption(f"{current / clip.fps:.3f} 秒")
-        if not bounds[side][0] <= current <= bounds[side][1]:
-            st.caption("このポジションは使用範囲の外にあります。")
+    forward.button("▶", key=f"forward-{side}", help="1コマ進む", disabled=current == clip.frames - 1,
+                   width="stretch", on_click=step_frame, args=(state, point, widget, 1))
+    stamp.caption(f"{current + 1}コマ / {current / clip.fps:.3f}秒")
+    if not bounds[side][0] <= current <= bounds[side][1]:
+        st.caption(f"{SIDES[side]}：このポジションは使用範囲の外にあります。")
+
+# Size and position of each person, in one line under the frame controls.
+zoom_cols = st.columns(6)
+layouts = []
+for side in range(2):
+    key = keys[side]
+    zoom_key = seed(f"zoom-{key}", 1.0)
+    # Keep values saved under the older 0.5-3.0 range inside the current range.
+    st.session_state[zoom_key] = min(ZOOM_MAX, max(ZOOM_MIN, float(st.session_state[zoom_key])))
+    zoom = zoom_cols[side * 3].slider(f"{SHORT[side]}・拡大", ZOOM_MIN, ZOOM_MAX, step=0.01, key=zoom_key)
+    x = zoom_cols[side * 3 + 1].slider(f"{SHORT[side]}・左右", -100, 100, key=seed(f"x-{key}", 0),
+                                       help="拡大したときに、表示する位置を左右に動かします。")
+    y = zoom_cols[side * 3 + 2].slider(f"{SHORT[side]}・上下", -100, 100, key=seed(f"y-{key}", 0),
+                                       help="拡大したときに、表示する位置を上下に動かします。")
+    layouts.append(Layout(zoom, x, y, dates[side], comments[side]))
 
 try:
     images = []
@@ -182,6 +307,7 @@ with st.expander("自動抽出"):
                     state["positions"] = estimate_positions(clips[side], bounds[side], rear, left_handed)
                     for index, frame in enumerate(state["positions"]):
                         st.session_state.pop(slider_key(side, state, index), None)
+                save_session(states)
                 st.rerun()
             except (ValueError, OSError, RuntimeError, ImportError, cv2.error) as exc:
                 st.error(f"自動抽出できませんでした。{exc}")
@@ -189,20 +315,25 @@ with st.expander("自動抽出"):
 st.subheader("同期・書き出し")
 with st.expander("同期と出力の設定", expanded=True):
     first, second = st.columns(2)
-    mode = first.selectbox("同期ポイント", list(SYNC_LABELS), index=2, format_func=SYNC_LABELS.get)
-    speed = second.selectbox("再生速度", [0.25, 0.5, 0.75, 1.0], index=3, format_func=lambda value: f"{value:g}倍")
-    reduced = first.radio("出力解像度", ["縮小解像度", "元解像度"], horizontal=True) == "縮小解像度"
-    loop = second.toggle("プレビューを繰り返し再生", value=True)
-    pause_position = first.selectbox("静止するポジション", [None, *range(10)],
+    mode = first.selectbox("同期ポイント", list(SYNC_LABELS), format_func=SYNC_LABELS.get, key=seed("mode", "key"))
+    speed = second.selectbox("再生速度", [0.25, 0.5, 0.75, 1.0], format_func=lambda value: f"{value:g}倍",
+                             key=seed("speed", 1.0))
+    reduced = first.radio("出力解像度", ["縮小解像度", "元解像度"], horizontal=True, key="reduced") == "縮小解像度"
+    repeat = second.selectbox("動画の繰り返し回数", [1, 2, 3, 4, 5], format_func=lambda value: f"{value}回",
+                              key=seed("repeat", 1),
+                              help="書き出すMP4の中で、スイングを何回続けて再生するかを決めます。")
+    pause_position = first.selectbox("静止するポジション", [None, *range(10)], key="pause",
                                      format_func=lambda value: "指定なし" if value is None else f"P{value + 1}")
-    hold = second.slider("静止時間（秒）", 1, 5, 2, disabled=pause_position is None)
-    include_gif = st.checkbox("GIFも作成")
+    hold = second.slider("静止時間（秒）", 1, 5, key=seed("hold", 2), disabled=pause_position is None,
+                         help="「静止するポジション」を選ぶと変更できます。")
+    loop = first.toggle("画面のプレビューを繰り返し再生", key=seed("loop", True))
+    include_gif = second.checkbox("GIFも作成", key="gif")
     st.caption("書き出しは無音です。同期対象外の位置で静止するときは、左動画のポジションを基準にします。")
 
 positions = tuple(state["positions"] for state in states)
 pause = None if pause_position is None else (pause_position, hold)
 visual_key = (tuple(state["id"] for state in states), tuple(map(tuple, positions)), tuple(layouts), reduced, caption)
-video_key = (visual_key, tuple(bounds), mode, speed, pause, include_gif)
+video_key = (visual_key, tuple(bounds), mode, speed, pause, include_gif, repeat)
 export = st.session_state.get("export", {})
 if export.get("video_key") != video_key:
     for field in ("video_key", "mp4", "gif"):
@@ -221,11 +352,15 @@ if video_col.button("比較動画を作成", type="primary", width="stretch"):
             timeline = build_timeline(positions, tuple(clip.fps for clip in clips), tuple(bounds), mode, speed, pause)
             mp4 = base / "comparison.mp4"
             render_mp4(mp4, clips, composer, timeline)
-            export.update(video_key=video_key, mp4=mp4.read_bytes())
             if include_gif:
                 gif = base / "comparison.gif"
                 render_gif(mp4, gif)
                 export["gif"] = gif.read_bytes()
+            if repeat > 1:
+                repeated = base / "repeated.mp4"
+                repeat_mp4(mp4, repeated, repeat)
+                mp4 = repeated
+            export.update(video_key=video_key, mp4=mp4.read_bytes())
     except (ValueError, OSError, cv2.error) as exc:
         st.error(str(exc))
 
@@ -247,3 +382,5 @@ if "stills" in export:
     with ZipFile(BytesIO(export["stills"])) as archive:
         name = f"P{point + 1:02}.png"
         st.download_button(f"P{point + 1}のPNGを保存", archive.read(name), name, "image/png", on_click="ignore")
+
+save_session(states)
