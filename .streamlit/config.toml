@@ -6,4 +6,4 @@ secondaryBackgroundColor = "#202633"
 textColor = "#F0F4F8"
 
 [server]
-maxUploadSize = 100
+maxUploadSize = 200
