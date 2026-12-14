@@ -7,3 +7,8 @@ textColor = "#F0F4F8"
 
 [server]
 maxUploadSize = 200
+# Hugging Face shows the app inside an iframe on huggingface.co; without these,
+# browsers block the upload cookie and video uploads fail with "403".
+enableXsrfProtection = false
+enableCORS = false
+headless = true

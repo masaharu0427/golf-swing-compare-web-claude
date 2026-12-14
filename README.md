@@ -1,3 +1,14 @@
+---
+title: Golf Swing Compare
+emoji: ⛳
+colorFrom: green
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+short_description: レッスン前後のスイングを同期して並べる比較動画アプリ
+---
+
 # Golf Swing Compare 1.0
 
 室内ゴルフスクール向けに、レッスン前後のスイングを同じ表示サイズで並べ、ポジションを同期した比較動画を作る Streamlit アプリです。
@@ -14,6 +25,17 @@ streamlit run app.py
 ```
 
 Streamlit Community Cloud ではこのリポジトリの対象ブランチ、エントリーポイント `app.py`、Python 3.12 を指定します。Python 依存関係は `requirements.txt`、OS 依存関係は `packages.txt` からインストールされます。
+
+## Hugging Face Spaces
+
+Docker SDK の Space で動かします（Streamlit SDK は Hugging Face 側で廃止され、Docker 方式に移行済み）。`Dockerfile` が FFmpeg・日本語フォントを入れて `app.py` をポート 7860 で起動します。先頭の YAML ブロックは Space の設定です。
+
+GitHub の `main` に push すると、`.github/workflows/sync-to-hf-space.yml` が Space `masaharu0427/golf-swing-compare-web` へ自動で反映します。事前に次の2つを用意してください。
+
+1. Hugging Face で Space を作成（SDK は Docker → Blank、名前は `golf-swing-compare-web`）。
+2. Hugging Face の Access Token（Write 権限）を作り、GitHub リポジトリの Settings → Secrets and variables → Actions に `HF_TOKEN` として登録。
+
+Space 名を変える場合はワークフローの `HF_SPACE` を書き換えます。
 
 ## 操作
 

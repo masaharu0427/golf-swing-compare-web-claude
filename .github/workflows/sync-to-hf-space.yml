@@ -1,0 +1,24 @@
+name: Sync to Hugging Face Space
+
+# Every push to main is mirrored to the Space, which then rebuilds and restarts the app.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  HF_USER: masaharu0427
+  HF_SPACE: golf-swing-compare-web
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # Hugging Face refuses pushes from a shallow clone
+      - name: Push to Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_USER}/${HF_SPACE}" HEAD:main
